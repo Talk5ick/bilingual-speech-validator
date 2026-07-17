@@ -35,10 +35,11 @@ Both modes use `nova-3`, 16 kHz mono `linear16`, interim results, smart formatti
 
 ```powershell
 npm test
+npm run test:e2e
 npm run typecheck
 npm run lint
 npm run build
 npm audit --omit=dev
 ```
 
-The unit suite covers exact speech construction, normalization, buffered decoder arbitration, score calculation, token handling, dual-stream PCM fan-out, proxy fallback, established-stream failure, and microphone cleanup.
+The unit suite covers exact speech construction, normalization, buffered decoder arbitration, score calculation, token handling, dual-stream PCM fan-out, proxy fallback, established-stream failure, and microphone cleanup. Playwright verifies the deterministic English-to-Arabic flow, keyboard focus, reduced motion, mixed RTL/LTR markup, and responsive widths from 375 to 1440 pixels.

@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { AssessmentSession } from "@/lib/assessment";
 import { FinalCandidateBuffer } from "@/lib/arbitration-buffer";
@@ -46,6 +47,10 @@ const EMPTY_DECODERS: Record<LanguageCode, DecoderView> = {
   "en-US": { transcript: "Waiting for speech…", confidence: 0, scriptMatch: 0, connected: false },
   ar: { transcript: "في انتظار الكلام…", confidence: 0, scriptMatch: 0, connected: false },
 };
+
+const subscribeToHydration = () => () => undefined;
+const hydratedSnapshot = () => true;
+const serverSnapshot = () => false;
 
 function formatPercent(value: number): string {
   return `${Math.round(value)}%`;
@@ -202,6 +207,11 @@ function ResultsPanel({ metrics }: { metrics: SessionMetrics }) {
 }
 
 export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpeech }) {
+  const hydrated = useSyncExternalStore(
+    subscribeToHydration,
+    hydratedSnapshot,
+    serverSnapshot,
+  );
   const [speech, setSpeech] = useState(initialSpeech);
   const [phase, setPhase] = useState<SessionPhase>("idle");
   const [elapsed, setElapsed] = useState(0);
@@ -514,7 +524,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
               <p className="section-kicker">Prepared speech · 200 words</p>
               <h2 id="speech-title">{speech.title}</h2>
             </div>
-            <button className="ghost-button" type="button" onClick={regenerate} disabled={busy}>
+            <button className="ghost-button" type="button" onClick={regenerate} disabled={!hydrated || busy}>
               <RefreshIcon /> New speech
             </button>
           </header>
@@ -580,7 +590,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
                 className="primary-button"
                 type="button"
                 onClick={startSession}
-                disabled={phase === "connecting" || phase === "stopping"}
+                disabled={!hydrated || phase === "connecting" || phase === "stopping"}
               >
                 <MicIcon />
                 {phase === "connecting" ? "Opening channels…" : phase === "stopping" ? "Finalising…" : "Start reading"}
