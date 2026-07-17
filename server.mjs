@@ -3,9 +3,12 @@ import next from "next";
 import nextEnv from "@next/env";
 import { DeepgramClient } from "@deepgram/sdk";
 import { WebSocket, WebSocketServer } from "ws";
+import deepgramConfig from "./deepgram.config.json" with { type: "json" };
 
-const dev = process.env.NODE_ENV !== "production";
-const hostname = process.env.HOSTNAME ?? "127.0.0.1";
+const dev =
+  process.env.NODE_ENV !== "production" &&
+  process.env.npm_lifecycle_event !== "start";
+const hostname = "127.0.0.1";
 const port = Number(process.env.PORT ?? 3000);
 const directory = process.cwd();
 const { loadEnvConfig } = nextEnv;
@@ -18,17 +21,8 @@ const webSocketServer = new WebSocketServer({ noServer: true });
 
 function connectionOptions(language) {
   return {
-    model: "nova-3",
+    ...deepgramConfig,
     language,
-    encoding: "linear16",
-    sample_rate: 16_000,
-    channels: 1,
-    interim_results: "true",
-    endpointing: 300,
-    punctuate: "true",
-    smart_format: "true",
-    reconnectAttempts: 0,
-    connectionTimeoutInSeconds: 10,
   };
 }
 

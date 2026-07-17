@@ -106,6 +106,26 @@ describe("dual Deepgram session", () => {
     expect(arabic.close).toHaveBeenCalledOnce();
   });
 
+  it("closes the established pair if either live stream later fails", async () => {
+    const english = new FakeSocket();
+    const arabic = new FakeSocket();
+    mocks.connect.mockResolvedValueOnce(english).mockResolvedValueOnce(arabic);
+    const onError = vi.fn();
+    await DualDeepgramSession.connect({
+      onCandidate: vi.fn(),
+      onConnectionState: vi.fn(),
+      onError,
+    });
+
+    english.handlers.error?.();
+
+    expect(english.close).toHaveBeenCalledOnce();
+    expect(arabic.close).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith(
+      expect.stringContaining("English transcription encountered an error"),
+    );
+  });
+
   it("falls back to the secure local proxy when token grants are forbidden", async () => {
     class FakeProxySocket {
       static OPEN = 1;

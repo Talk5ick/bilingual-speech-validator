@@ -425,6 +425,7 @@ svg {
   height: 8px;
 }
 
+.legend-pending { background: #ddd7ca; border: 1px solid #c7c0b1; }
 .legend-current { border-bottom: 2px solid var(--teal); }
 .legend-match { background: var(--teal-wash); }
 .legend-omitted { background: var(--amber-wash); }
@@ -496,6 +497,10 @@ svg {
   -webkit-box-decoration-break: clone;
   padding: 1px 2px;
   transition: background 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.speech-word--pending {
+  color: #686b64;
 }
 
 .speech-word--matched {

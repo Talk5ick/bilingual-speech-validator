@@ -1,6 +1,7 @@
 import type { V1Socket } from "@deepgram/sdk/listen/v1";
 import type { Deepgram } from "@deepgram/sdk";
 import type { LanguageCode, StreamCandidate } from "@/lib/types";
+import deepgramConfig from "../../deepgram.config.json";
 
 interface TokenResponse {
   accessToken?: string;
@@ -189,17 +190,8 @@ export class DualDeepgramSession {
 
   private connectionOptions(language: LanguageCode) {
     return {
-      model: "nova-3",
+      ...deepgramConfig,
       language,
-      encoding: "linear16",
-      sample_rate: 16_000,
-      channels: 1,
-      interim_results: "true",
-      endpointing: 300,
-      punctuate: "true",
-      smart_format: "true",
-      reconnectAttempts: 0,
-      connectionTimeoutInSeconds: 10,
     };
   }
 
@@ -210,8 +202,8 @@ export class DualDeepgramSession {
       if (candidate) this.callbacks.onCandidate(candidate);
     });
     connection.on("close", () => {
-      this.callbacks.onConnectionState(language, false);
       if (!this.closing) {
+        this.closeNow();
         this.callbacks.onError(
           `${language === "ar" ? "Arabic" : "English"} transcription disconnected. Stop and retry the session.`,
         );
@@ -219,6 +211,7 @@ export class DualDeepgramSession {
     });
     connection.on("error", () => {
       if (!this.closing) {
+        this.closeNow();
         this.callbacks.onError(
           `${language === "ar" ? "Arabic" : "English"} transcription encountered an error.`,
         );

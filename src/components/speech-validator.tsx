@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { AssessmentSession } from "@/lib/assessment";
+import { FinalCandidateBuffer } from "@/lib/arbitration-buffer";
 import { PcmMicrophone } from "@/lib/audio-capture";
 import { DualDeepgramSession } from "@/lib/deepgram-session";
 import {
@@ -17,6 +18,7 @@ import {
   scoreCandidate,
 } from "@/lib/matching";
 import { generateSpeech, randomSeed } from "@/lib/speech";
+import { releaseFailedSession } from "@/lib/session-cleanup";
 import type {
   GeneratedSpeech,
   LanguageCode,
@@ -44,10 +46,6 @@ const EMPTY_DECODERS: Record<LanguageCode, DecoderView> = {
   "en-US": { transcript: "Waiting for speech…", confidence: 0, scriptMatch: 0, connected: false },
   ar: { transcript: "في انتظار الكلام…", confidence: 0, scriptMatch: 0, connected: false },
 };
-
-function snapshot(session: AssessmentSession): SessionMetrics {
-  return session.metrics();
-}
 
 function formatPercent(value: number): string {
   return `${Math.round(value)}%`;
@@ -211,7 +209,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageCode | null>(null);
   const [interimIndices, setInterimIndices] = useState<Set<number>>(() => new Set());
   const initialAssessment = useMemo(() => new AssessmentSession(initialSpeech), [initialSpeech]);
-  const [metrics, setMetrics] = useState(() => snapshot(initialAssessment));
+  const [metrics, setMetrics] = useState<SessionMetrics>(() => initialAssessment.metrics());
   const [wordStates, setWordStates] = useState<readonly ReferenceWordState[]>(
     initialAssessment.wordStates,
   );
@@ -222,12 +220,13 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
   const assessmentRef = useRef(new AssessmentSession(initialSpeech));
   const sessionRef = useRef<DualDeepgramSession | null>(null);
   const microphoneRef = useRef<PcmMicrophone | null>(null);
-  const pendingFinalsRef = useRef<StreamCandidate[]>([]);
+  const pendingFinalsRef = useRef(new FinalCandidateBuffer());
   const latestCandidatesRef = useRef<Partial<Record<LanguageCode, StreamCandidate>>>({});
   const arbitrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startTimeRef = useRef<number | null>(null);
   const audioFillRef = useRef<HTMLSpanElement | null>(null);
   const audioFrameRef = useRef<number | null>(null);
+  const flushFinalCandidatesRef = useRef<(force?: boolean) => void>(() => undefined);
   const processCandidateRef = useRef<(candidate: StreamCandidate) => void>(() => undefined);
 
   const refreshAssessment = useCallback(() => {
@@ -236,10 +235,22 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
     setMetrics(assessment.metrics());
   }, []);
 
-  const flushFinalCandidates = useCallback(() => {
-    const pending = pendingFinalsRef.current
-      .splice(0)
-      .sort((left, right) => left.start - right.start);
+  const applyCleanSessionState = useCallback((assessment: AssessmentSession) => {
+    pendingFinalsRef.current.clear();
+    latestCandidatesRef.current = {};
+    setWordStates([...assessment.wordStates]);
+    setMetrics(assessment.metrics());
+    setElapsed(0);
+    setError(null);
+    setSelectedLanguage(null);
+    setInterimIndices(new Set());
+    setDecoders(EMPTY_DECODERS);
+  }, []);
+
+  const flushFinalCandidates = useCallback((force = false) => {
+    const pending = force
+      ? pendingFinalsRef.current.drainAll()
+      : pendingFinalsRef.current.drainReady();
     const assessment = assessmentRef.current;
 
     while (pending.length > 0) {
@@ -266,6 +277,13 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
     }
     setInterimIndices(new Set());
     refreshAssessment();
+    const remainingDelay = pendingFinalsRef.current.delayUntilReady();
+    if (remainingDelay !== null && !arbitrationTimerRef.current) {
+      arbitrationTimerRef.current = setTimeout(() => {
+        arbitrationTimerRef.current = null;
+        flushFinalCandidatesRef.current();
+      }, Math.max(1, remainingDelay));
+    }
   }, [refreshAssessment, speech.words]);
 
   const processCandidate = useCallback(
@@ -284,13 +302,13 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
       }));
 
       if (candidate.isFinal) {
-        if (!assessment.hasConsumed(candidate)) pendingFinalsRef.current.push(candidate);
-        if (!arbitrationTimerRef.current) {
-          arbitrationTimerRef.current = setTimeout(() => {
-            arbitrationTimerRef.current = null;
-            flushFinalCandidates();
-          }, 320);
-        }
+        if (assessment.hasConsumed(candidate)) return;
+        const delay = pendingFinalsRef.current.push(candidate);
+        if (arbitrationTimerRef.current) clearTimeout(arbitrationTimerRef.current);
+        arbitrationTimerRef.current = setTimeout(() => {
+          arbitrationTimerRef.current = null;
+          flushFinalCandidates();
+        }, delay);
         return;
       }
 
@@ -312,33 +330,27 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
   );
 
   useEffect(() => {
+    flushFinalCandidatesRef.current = flushFinalCandidates;
     processCandidateRef.current = processCandidate;
-  }, [processCandidate]);
+  }, [flushFinalCandidates, processCandidate]);
 
   const resetForSpeech = useCallback((nextSpeech: GeneratedSpeech) => {
     const assessment = new AssessmentSession(nextSpeech);
     assessmentRef.current = assessment;
-    pendingFinalsRef.current = [];
-    latestCandidatesRef.current = {};
     setSpeech(nextSpeech);
-    setWordStates([...assessment.wordStates]);
-    setMetrics(assessment.metrics());
-    setElapsed(0);
-    setError(null);
-    setSelectedLanguage(null);
-    setInterimIndices(new Set());
-    setDecoders(EMPTY_DECODERS);
-  }, []);
+    applyCleanSessionState(assessment);
+  }, [applyCleanSessionState]);
 
   const failActiveSession = useCallback(async (message: string) => {
     if (arbitrationTimerRef.current) {
       clearTimeout(arbitrationTimerRef.current);
       arbitrationTimerRef.current = null;
     }
-    sessionRef.current?.closeNow();
+    const session = sessionRef.current;
+    const microphone = microphoneRef.current;
     sessionRef.current = null;
-    await microphoneRef.current?.stop();
     microphoneRef.current = null;
+    await releaseFailedSession(session, microphone);
     startTimeRef.current = null;
     setError(message);
     setPhase("error");
@@ -348,15 +360,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
     if (phase === "connecting" || phase === "listening" || phase === "stopping") return;
     const assessment = new AssessmentSession(speech);
     assessmentRef.current = assessment;
-    pendingFinalsRef.current = [];
-    latestCandidatesRef.current = {};
-    setWordStates([...assessment.wordStates]);
-    setMetrics(assessment.metrics());
-    setElapsed(0);
-    setError(null);
-    setSelectedLanguage(null);
-    setInterimIndices(new Set());
-    setDecoders(EMPTY_DECODERS);
+    applyCleanSessionState(assessment);
     setPhase("connecting");
 
     const microphone = new PcmMicrophone(({ pcm, level }) => {
@@ -390,7 +394,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
       const message = caught instanceof Error ? caught.message : "The session could not start.";
       await failActiveSession(message);
     }
-  }, [failActiveSession, phase, speech]);
+  }, [applyCleanSessionState, failActiveSession, phase, speech]);
 
   const stopSession = useCallback(async () => {
     if (phase !== "listening") return;
@@ -403,7 +407,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
       clearTimeout(arbitrationTimerRef.current);
       arbitrationTimerRef.current = null;
     }
-    flushFinalCandidates();
+    flushFinalCandidates(true);
     startTimeRef.current = null;
     setPhase("complete");
   }, [flushFinalCandidates, phase]);
@@ -516,6 +520,7 @@ export function SpeechValidator({ initialSpeech }: { initialSpeech: GeneratedSpe
           </header>
 
           <div className="script-legend" aria-label="Word status legend">
+            <span><i className="legend-pending" />Pending</span>
             <span><i className="legend-current" />Current</span>
             <span><i className="legend-match" />Matched</span>
             <span><i className="legend-omitted" />Omitted</span>

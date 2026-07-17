@@ -26,6 +26,7 @@ Both modes use `nova-3`, 16 kHz mono `linear16`, interim results, smart formatti
 
 - English and Arabic text are normalized independently, including safe Arabic alef/diacritic normalization.
 - Each transcript is aligned against a moving window of the prepared script.
+- Final hypotheses are held for up to 900 ms so overlapping English and Arabic results can be compared; an overlapping peer result settles after a short 90 ms buffer.
 - Decoder selection weights reference alignment at 60%, Deepgram confidence at 25%, and alphabet purity at 15%.
 - Final results calculate script accuracy from substitutions, omissions, and extra words. Completion and Deepgram model confidence remain separate metrics.
 - Audio, transcripts, and results stay in memory and are not saved.
@@ -40,4 +41,4 @@ npm run build
 npm audit --omit=dev
 ```
 
-The unit suite covers exact speech construction, normalization, alignment, decoder arbitration, score calculation, token handling, dual-stream PCM fan-out, proxy fallback, and microphone cleanup.
+The unit suite covers exact speech construction, normalization, buffered decoder arbitration, score calculation, token handling, dual-stream PCM fan-out, proxy fallback, established-stream failure, and microphone cleanup.
